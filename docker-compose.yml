@@ -1,0 +1,19 @@
+services:
+  api:
+    build: .
+    env_file: .env
+    ports:
+      - "8170:8000"
+    volumes:
+      - ./data:/app/data
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    environment:
+      ENERGYWISE_API_URL: http://api:8000
+    ports:
+      - "8671:8501"
+    depends_on:
+      - api
