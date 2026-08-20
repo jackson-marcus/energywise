@@ -1,0 +1,28 @@
+# Pipeline configuration. Paths relative to the repo root.
+
+data:
+  processed_dir: data/processed
+  artifacts_dir: data/artifacts
+  n_buildings: 12
+  n_days: 365
+  seed: 42
+
+forecast:
+  test_days: 60
+  lgbm:
+    n_estimators: 300
+    learning_rate: 0.05
+    num_leaves: 31
+    verbose: -1
+
+anomaly:
+  z_threshold: 3.0          # residual z-score vs forecast
+  min_run_hours: 2          # sustained deviation before flagging
+
+recommendations:
+  electricity_price_kwh: 0.15
+  baseload_reduction_target: 0.25   # fraction of night baseload deemed avoidable
+  hvac_setback_saving: 0.06         # of HVAC-attributable load
+
+eval:
+  experiment_name: energywise
