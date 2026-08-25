@@ -136,9 +136,7 @@ def main() -> None:
     meters = pd.read_parquet(resolve_path(cfg["data"]["processed_dir"]) / "meters.parquet")
     results, mapes = {}, []
     for building_id, df in meters.groupby("building_id"):
-        model, test, mape = forecast_building(
-            df, cfg["forecast"]["test_days"], cfg["forecast"]["lgbm"]
-        )
+        _, test, mape = forecast_building(df, cfg["forecast"]["test_days"], cfg["forecast"]["lgbm"])
         mapes.append(mape)
         anomalies = detect_anomalies(
             test, cfg["anomaly"]["z_threshold"], cfg["anomaly"]["min_run_hours"]

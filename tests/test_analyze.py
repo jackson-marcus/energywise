@@ -13,7 +13,7 @@ LGBM = {"n_estimators": 150, "learning_rate": 0.06, "num_leaves": 31, "verbose":
 def test_forecast_beats_naive(portfolio):
     meters, _ = portfolio
     df = meters[meters["building_id"] == 1]
-    _, test, mape = forecast_building(df, test_days=30, lgbm_params=LGBM)
+    _, _, mape = forecast_building(df, test_days=30, lgbm_params=LGBM)
     assert mape < 0.25, f"MAPE {mape:.2%} too high"
     assert mape > 0.0
 
