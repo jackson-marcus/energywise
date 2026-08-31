@@ -53,21 +53,30 @@ def detect_anomalies(test: pd.DataFrame, z_threshold: float, min_run: int) -> li
     z = residual / sigma
     flags = z > z_threshold
     events, run_start = [], None
+
+    def close(start: int, end: int) -> None:
+        if end - start < min_run:
+            return
+        seg = test.iloc[start:end]
+        events.append(
+            {
+                "start_hour": int(seg["hour"].iloc[0]),
+                "hours": len(seg),
+                "excess_kwh": round(float((seg["load_kwh"] - seg["pred"]).sum()), 1),
+                "peak_z": round(float(z[start:end].max()), 2),
+            }
+        )
+
     for i, flag in enumerate(flags):
         if flag and run_start is None:
             run_start = i
         elif not flag and run_start is not None:
-            if i - run_start >= min_run:
-                seg = test.iloc[run_start:i]
-                events.append(
-                    {
-                        "start_hour": int(seg["hour"].iloc[0]),
-                        "hours": len(seg),
-                        "excess_kwh": round(float((seg["load_kwh"] - seg["pred"]).sum()), 1),
-                        "peak_z": round(float(z[run_start:i].max()), 2),
-                    }
-                )
+            close(run_start, i)
             run_start = None
+    # An excursion still in progress at the end of the window is the one an
+    # operator most needs to see; the previous loop dropped it on the floor.
+    if run_start is not None:
+        close(run_start, len(flags))
     return events
 
 

@@ -43,16 +43,20 @@ def sample_telemetry_df() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_batch_layer_processor(sample_telemetry_df):
+def test_batch_baseline_profile_recovers_the_occupancy_schedule(sample_telemetry_df):
+    """The fixture puts a +30 kWh occupancy block on hours 8-18. The hour-of-day
+    profile is the batch layer's whole product, so it has to show up there."""
     batch = BatchLayerProcessor()
     view = batch.compute_building_batch_view("bldg_1", sample_telemetry_df)
 
-    assert view.building_id == "bldg_1"
     assert view.historical_hours_covered == 72
     assert len(view.baseline_profile) == 24
-    assert view.avg_load_kwh > 50.0
-    assert view.baseload_night_p10_kwh > 0.0
-    assert batch.get_view("bldg_1") is view
+    occupied = [view.baseline_profile[h] for h in range(8, 19)]
+    unoccupied = [view.baseline_profile[h] for h in list(range(0, 8)) + list(range(19, 24))]
+    assert min(occupied) - max(unoccupied) == pytest.approx(30.0, abs=5.0)
+    # Night p10 must sit at the unoccupied level, not the daily average.
+    assert view.baseload_night_p10_kwh < min(occupied)
+    assert batch.get_view("bldg_2") is None, "an unprocessed building has no view"
 
 
 def test_speed_layer_stream_processing():
@@ -109,10 +113,11 @@ def test_serving_layer_merge_normal_state(sample_telemetry_df):
     serving = ServingLayer(batch_layer=batch, speed_layer=speed)
     merged = serving.query_building_state("bldg_1", current_hour_of_day=12)
 
-    assert merged.building_id == "bldg_1"
-    assert merged.realtime_load_kwh == 92.0
-    assert merged.severity in ["NORMAL", "WARNING"]
-    assert "bldg_1" in merged.as_dict()["building_id"]
+    # Hour 12 in the fixture averages 91.0 kWh, so 92.0 is a 1.1% deviation.
+    assert merged.batch_baseline_kwh == pytest.approx(91.0)
+    assert merged.deviation_pct == pytest.approx(1.0 / 91.0, rel=1e-6)
+    assert merged.severity == "NORMAL"
+    assert not merged.is_anomaly
 
 
 def test_serving_layer_merge_critical_anomaly(sample_telemetry_df):
@@ -140,3 +145,44 @@ def test_serving_layer_merge_critical_anomaly(sample_telemetry_df):
     assert merged.severity == "CRITICAL"
     assert merged.deviation_pct > 0.5
     assert "HVAC/chiller setback" in merged.recommendation
+
+
+def test_a_spike_scored_at_ingest_is_still_a_spike_when_the_serving_layer_asks():
+    """Regression: the speed layer used to re-derive the score on query.
+
+    It compared the reading against the EWMA *after* that same reading had
+    been folded in, which shrinks every z-score by a factor of (1 - alpha) and
+    widens the window standard deviation with the spike itself. A reading that
+    tripped the threshold on arrival came back clean a moment later, so the
+    serving layer graded a live excursion NORMAL.
+    """
+    speed = SpeedLayerProcessor(window_size=10, ewma_alpha=0.2, z_threshold=2.0)
+    for i in range(6):
+        speed.ingest_event(
+            StreamTelemetryRecord(
+                building_id="bldg_1",
+                timestamp=f"t{i}",
+                hour=i,
+                load_kwh=50.0 + (i % 2),
+                temp_c=20.0,
+                day_of_week=1,
+                hour_of_day=i,
+            )
+        )
+    at_ingest = speed.ingest_event(
+        StreamTelemetryRecord(
+            building_id="bldg_1",
+            timestamp="t6",
+            hour=6,
+            load_kwh=150.0,
+            temp_c=20.0,
+            day_of_week=1,
+            hour_of_day=6,
+        )
+    )
+    assert at_ingest.is_live_anomaly
+
+    on_query = speed.get_latest_view("bldg_1")
+    assert on_query == at_ingest
+    assert on_query.instantaneous_z_score == at_ingest.instantaneous_z_score
+    assert speed.get_latest_view("bldg_2") is None

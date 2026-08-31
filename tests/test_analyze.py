@@ -1,5 +1,8 @@
 """Forecast quality, anomaly recovery, baseload logic, recommendations."""
 
+import pandas as pd
+import pytest
+
 from energywise.models.analyze import (
     analyze_baseload,
     detect_anomalies,
@@ -59,3 +62,28 @@ def test_recommendations_priced_and_sorted(portfolio):
     usd = [r["est_annual_usd"] for r in recs]
     assert usd == sorted(usd, reverse=True)
     assert all(r["est_annual_usd"] > 0 for r in recs)
+
+
+def _flat_test_frame(spike_hours: int, magnitude: float = 30.0):
+    """A forecast that is perfect except for a spike at the very end."""
+    n = 100
+    load = [100.0] * n
+    for i in range(n - spike_hours, n):
+        load[i] += magnitude
+    return pd.DataFrame({"hour": range(n), "load_kwh": load, "pred": [100.0] * n})
+
+
+def test_excursion_still_running_at_the_end_of_the_window_is_reported():
+    """Regression: the run-detection loop only closed a run when it saw a
+    non-flagged hour, so an excursion that was still in progress at the last
+    hour of the test window was dropped -- the one an operator most needs."""
+    events = detect_anomalies(_flat_test_frame(spike_hours=5), z_threshold=3.0, min_run=2)
+
+    assert len(events) == 1
+    assert events[0]["start_hour"] == 95
+    assert events[0]["hours"] == 5
+    assert events[0]["excess_kwh"] == pytest.approx(150.0)
+
+
+def test_a_trailing_blip_shorter_than_min_run_is_still_ignored():
+    assert detect_anomalies(_flat_test_frame(spike_hours=1), z_threshold=3.0, min_run=2) == []

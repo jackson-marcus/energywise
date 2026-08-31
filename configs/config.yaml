@@ -26,3 +26,16 @@ recommendations:
 
 eval:
   experiment_name: energywise
+
+# Measurement & Verification (IPMVP Option C, whole-building).
+# A retrofit's savings are the difference between metered consumption and what
+# the pre-retrofit baseline model predicts for the reporting period's weather.
+mnv:
+  min_baseline_days: 90            # too little history -> no trustworthy baseline
+  min_reporting_days: 14           # too little post data -> nothing to measure
+  max_extrapolation_frac: 0.05     # reporting hours outside the baseline temp envelope
+  cv_rmse_max: 0.30                # ASHRAE Guideline 14 hourly acceptance
+  nmbe_max: 0.10                   # ASHRAE Guideline 14 hourly acceptance
+  backtest_folds: 4                # walk-forward folds used to score the baseline model
+  confidence_t: 1.645              # two-sided 90% critical value
+  uncertainty_basis: calibrated     # or closed_form: rmse*sqrt(m), measurably too narrow

@@ -20,6 +20,9 @@ dependencies = [
     "streamlit>=1.36",
 ]
 
+[project.scripts]
+energywise = "energywise.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8.2",

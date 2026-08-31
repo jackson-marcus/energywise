@@ -15,6 +15,7 @@ from energywise.lambda_arch import (
     SpeedLayerProcessor,
     StreamTelemetryRecord,
 )
+from energywise.pipeline.executor import SavingsVerifier, changepoint_for
 from energywise.settings import get_config, resolve_path
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,28 @@ def _analysis() -> dict:
     if not path.exists():
         raise FileNotFoundError("No analysis; run make_meters.py + models.analyze")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@functools.lru_cache(maxsize=1)
+def _verifier() -> SavingsVerifier:
+    return SavingsVerifier(get_config())
+
+
+def _claimed(building_id: int) -> tuple[float | None, float | None]:
+    """Total annual saving claimed for this building by `models.analyze`."""
+    try:
+        record = _analysis().get(str(building_id))
+    except FileNotFoundError:
+        return None, None
+    if not record:
+        return None, None
+    recommendations = record.get("recommendations", [])
+    if not recommendations:
+        return None, None
+    return (
+        sum(r["est_annual_kwh"] for r in recommendations),
+        sum(r["est_annual_usd"] for r in recommendations),
+    )
 
 
 @functools.lru_cache(maxsize=1)
@@ -116,3 +139,39 @@ def building(building_id: int, tail_hours: int = 24 * 14) -> dict:
             "temp_c": series["temp_c"].tolist(),
         },
     }
+
+
+@router.get("/building/{building_id}/verify")
+def verify_savings(
+    building_id: int,
+    reporting_days: int = 60,
+    changepoint_hour: int | None = None,
+) -> dict:
+    """Did a change at `changepoint_hour` actually save energy, and can we prove it?
+
+    Runs IPMVP Option C: fit a weather-normalized baseline on everything before
+    the changepoint, predict what the building would have used under the
+    reporting period's weather, and compare. The response carries a verdict
+    rather than a bare savings figure, and the pipeline refuses outright when
+    the data cannot support one -- too little history, too short a reporting
+    period, or reporting weather outside the baseline's envelope.
+    """
+    df = _meters()
+    bdf = df[df["building_id"] == building_id]
+    if bdf.empty:
+        raise HTTPException(status_code=404, detail=f"Unknown building {building_id}")
+    if reporting_days < 1:
+        raise HTTPException(status_code=422, detail="reporting_days must be at least 1")
+    changepoint = (
+        changepoint_hour
+        if changepoint_hour is not None
+        else changepoint_for(bdf, reporting_days)
+    )
+    claimed_kwh, claimed_usd = _claimed(building_id)
+    return _verifier().run(
+        bdf,
+        building_id,
+        changepoint,
+        claimed_annual_kwh=claimed_kwh,
+        claimed_annual_usd=claimed_usd,
+    )
